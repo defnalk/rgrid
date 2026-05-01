@@ -1,0 +1,57 @@
+[package]
+name = "rgrid"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.78"
+description = "The European grid in your terminal."
+authors = ["Defne Ertugrul <defnertugrul@gmail.com>"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/defnalk/rgrid"
+homepage = "https://github.com/defnalk/rgrid"
+readme = "README.md"
+keywords = ["tui", "ratatui", "energy", "entsoe", "claude"]
+categories = ["command-line-utilities", "visualization"]
+
+[[bin]]
+name = "rgrid"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1.41", features = ["full"] }
+tokio-stream = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls", "gzip"] }
+futures = "0.3"
+futures-util = "0.3"
+bytes = "1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+csv = "1.3"
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1"
+thiserror = "2"
+directories = "5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+eventsource-stream = "0.2"
+flate2 = "1.0"
+once_cell = "1.20"
+
+[dev-dependencies]
+tempfile = "3"
+mockito = "1.5"
+pretty_assertions = "1.4"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+uninlined_format_args = "warn"
