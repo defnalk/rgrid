@@ -5,11 +5,13 @@ use ratatui::widgets::canvas::{Canvas, Points};
 use ratatui::widgets::{Block, Borders};
 use ratatui::Frame;
 
-use crate::data::model::{DayMix, Metric};
+use crate::data::model::{renewables_share_pct, DayMix, Metric};
 
 pub struct ChartView<'a> {
     pub country_name: &'a str,
     pub days: &'a [DayMix],
+    pub compare: &'a [(String, Vec<DayMix>)],
+    pub window_days: usize,
     pub focused: bool,
 }
 
@@ -20,14 +22,23 @@ impl<'a> ChartView<'a> {
         } else {
             Style::default().fg(Color::DarkGray)
         };
+        if self.compare.len() >= 2 {
+            self.render_compare(frame, area, border_style);
+        } else {
+            self.render_stacked(frame, area, border_style);
+        }
+    }
+
+    fn render_stacked(&self, frame: &mut Frame<'_>, area: Rect, border_style: Style) {
         let title = if self.days.is_empty() {
             format!(" {} — no data — run `rgrid sync` ", self.country_name)
         } else {
             let first = self.days.first().map(|d| d.date).unwrap();
             let last = self.days.last().map(|d| d.date).unwrap();
+            let pct = renewables_share_pct(self.days);
             format!(
-                " {} — generation mix MWh — {} → {} ",
-                self.country_name, first, last
+                " {} — generation mix MWh — {} → {} — {}d window — renewables {:.0}% ",
+                self.country_name, first, last, self.window_days, pct
             )
         };
         let block = Block::default()
@@ -91,6 +102,76 @@ impl<'a> ChartView<'a> {
             });
         frame.render_widget(canvas, area);
     }
+
+    fn render_compare(&self, frame: &mut Frame<'_>, area: Rect, border_style: Style) {
+        let labels: Vec<&str> = self.compare.iter().map(|(c, _)| c.as_str()).collect();
+        let title = format!(
+            " compare totals MWh — {} — {}d window ",
+            labels.join(" · "),
+            self.window_days
+        );
+        let block = Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .border_style(border_style);
+
+        let max_x = self.compare.iter().map(|(_, d)| d.len()).max().unwrap_or(0);
+        if max_x == 0 {
+            frame.render_widget(block, area);
+            return;
+        }
+        let max_total = self
+            .compare
+            .iter()
+            .flat_map(|(_, d)| d.iter().map(DayMix::total))
+            .fold(0.0_f64, f64::max)
+            .max(1.0);
+
+        let series: Vec<(String, Vec<DayMix>)> = self.compare.to_vec();
+        let canvas = Canvas::default()
+            .block(block)
+            .marker(Marker::Braille)
+            .x_bounds([0.0, (max_x as f64 - 1.0).max(1.0)])
+            .y_bounds([0.0, max_total])
+            .paint(move |ctx| {
+                for (idx, (_, days)) in series.iter().enumerate() {
+                    let color = compare_color(idx);
+                    let mut points: Vec<(f64, f64)> = Vec::new();
+                    for (i, day) in days.iter().enumerate() {
+                        let y = day.total();
+                        let x = i as f64;
+                        points.push((x, y));
+                        if i + 1 < days.len() {
+                            let next_y = days[i + 1].total();
+                            let steps = 24usize;
+                            for s in 1..steps {
+                                let t = s as f64 / steps as f64;
+                                points.push((x + t, y + (next_y - y) * t));
+                            }
+                        }
+                    }
+                    ctx.draw(&Points {
+                        coords: &points,
+                        color,
+                    });
+                }
+            });
+        frame.render_widget(canvas, area);
+    }
+}
+
+pub fn compare_color(idx: usize) -> Color {
+    const PALETTE: &[Color] = &[
+        Color::Rgb(120, 200, 255),
+        Color::Rgb(255, 210, 60),
+        Color::Rgb(180, 60, 200),
+        Color::Rgb(50, 220, 130),
+        Color::Rgb(200, 100, 50),
+        Color::Rgb(50, 130, 220),
+        Color::Rgb(255, 120, 180),
+        Color::Rgb(160, 160, 160),
+    ];
+    PALETTE[idx % PALETTE.len()]
 }
 
 pub fn legend_line() -> &'static str {

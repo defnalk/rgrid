@@ -7,7 +7,12 @@ use crate::claude::client::{ChatMessage, ClaudeClient, StreamEvent};
 use crate::claude::SYSTEM_PROMPT;
 use crate::data::model::Dataset;
 
-pub async fn run(client: ClaudeClient, dataset: Arc<Dataset>, country: &str, question: &str) -> Result<()> {
+pub async fn run(
+    client: ClaudeClient,
+    dataset: Arc<Dataset>,
+    country: &str,
+    question: &str,
+) -> Result<()> {
     let prompt = format!("[selected: {country}]\n\n{question}");
     let history = vec![ChatMessage::user_text(prompt)];
     let (tx, mut rx) = mpsc::channel::<StreamEvent>(64);

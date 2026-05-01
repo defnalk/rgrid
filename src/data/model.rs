@@ -140,6 +140,21 @@ impl DayMix {
     pub fn total(&self) -> f64 {
         Metric::ALL.iter().map(|m| self.metric(*m)).sum()
     }
+
+    pub fn renewables(&self) -> f64 {
+        self.solar + self.wind + self.hydro
+    }
+}
+
+pub fn renewables_share_pct(days: &[DayMix]) -> f64 {
+    let (renew, total) = days.iter().fold((0.0_f64, 0.0_f64), |(r, t), d| {
+        (r + d.renewables(), t + d.total())
+    });
+    if total > 0.0 {
+        100.0 * renew / total
+    } else {
+        0.0
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -199,6 +214,25 @@ mod tests {
         *d.metric_mut(Metric::Solar) = 10.0;
         *d.metric_mut(Metric::Wind) = 20.0;
         assert!((d.total() - 30.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn renewables_share_handles_empty_and_zero() {
+        assert_eq!(renewables_share_pct(&[]), 0.0);
+        let zero = vec![DayMix::default()];
+        assert_eq!(renewables_share_pct(&zero), 0.0);
+    }
+
+    #[test]
+    fn renewables_share_matches_hand_calc() {
+        let mut d = DayMix::default();
+        *d.metric_mut(Metric::Solar) = 10.0;
+        *d.metric_mut(Metric::Wind) = 30.0;
+        *d.metric_mut(Metric::Hydro) = 10.0;
+        *d.metric_mut(Metric::Gas) = 50.0;
+        // 50/100 = 50%
+        let pct = renewables_share_pct(&[d]);
+        assert!((pct - 50.0).abs() < f64::EPSILON, "got {pct}");
     }
 
     #[test]

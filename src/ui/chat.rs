@@ -47,13 +47,23 @@ impl<'a> ChatView<'a> {
             match turn {
                 ChatTurn::User(t) => {
                     lines.push(Line::from(vec![
-                        Span::styled("you  ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                        Span::styled(
+                            "you  ",
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
+                        ),
                         Span::raw(t.clone()),
                     ]));
                 }
                 ChatTurn::Assistant(t) => {
                     lines.push(Line::from(vec![
-                        Span::styled("rgrid", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+                        Span::styled(
+                            "rgrid",
+                            Style::default()
+                                .fg(Color::Magenta)
+                                .add_modifier(Modifier::BOLD),
+                        ),
                         Span::raw("  "),
                         Span::raw(t.clone()),
                     ]));
@@ -67,7 +77,9 @@ impl<'a> ChatView<'a> {
                 ChatTurn::System(t) => {
                     lines.push(Line::from(Span::styled(
                         t.clone(),
-                        Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
+                        Style::default()
+                            .fg(Color::DarkGray)
+                            .add_modifier(Modifier::ITALIC),
                     )));
                 }
             }

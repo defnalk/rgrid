@@ -12,7 +12,12 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    #[arg(long, env = "RGRID_MODEL", default_value = crate::claude::DEFAULT_MODEL, global = true)]
+    #[arg(
+        long,
+        env = "RGRID_MODEL",
+        default_value = crate::claude::DEFAULT_MODEL,
+        global = true
+    )]
     pub model: String,
 
     #[arg(long, global = true, env = "RGRID_CACHE")]

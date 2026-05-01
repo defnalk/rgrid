@@ -30,7 +30,9 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Some(Command::Sync { source, offline }) => sync(&cache, source, offline).await,
-        Some(Command::Ask { question, country }) => ask_cmd(&cache, &cli.model, &country, &question).await,
+        Some(Command::Ask { question, country }) => {
+            ask_cmd(&cache, &cli.model, &country, &question).await
+        }
         None => tui(&cache, &cli.model).await,
     }
 }

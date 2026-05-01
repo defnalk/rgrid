@@ -1,6 +1,6 @@
 use rgrid::claude::tools::{query_grid, QueryGridArgs};
 use rgrid::data::cache::CacheDir;
-use rgrid::data::model::{DayMix, Dataset};
+use rgrid::data::model::{Dataset, DayMix};
 use rgrid::data::opsd::parse_singleindex;
 use std::io::Write;
 

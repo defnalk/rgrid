@@ -36,8 +36,7 @@ impl OpsdSource {
                 .with_context(|| format!("requesting {}", self.url))?;
             let resp = resp.error_for_status().context("OPSD HTTP error")?;
             let bytes = resp.bytes().await.context("reading OPSD body")?;
-            std::fs::write(&raw, &bytes)
-                .with_context(|| format!("writing {}", raw.display()))?;
+            std::fs::write(&raw, &bytes).with_context(|| format!("writing {}", raw.display()))?;
         }
         parse_singleindex(&raw, &self.url)
     }

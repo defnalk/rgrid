@@ -65,7 +65,7 @@ impl CacheDir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::model::{DayMix, Dataset};
+    use crate::data::model::{Dataset, DayMix};
     use chrono::NaiveDate;
 
     #[test]

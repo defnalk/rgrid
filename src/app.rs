@@ -6,16 +6,21 @@ use ratatui::style::{Color, Style};
 use ratatui::widgets::{ListState, Paragraph};
 use ratatui::Terminal;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::claude::client::{ChatMessage, ClaudeClient, Role, StreamEvent};
 use crate::claude::SYSTEM_PROMPT;
-use crate::data::model::{Country, Dataset};
-use crate::ui::chat::{ChatTurn, ChatView};
+use crate::data::model::{Country, Dataset, DayMix};
 use crate::ui::chart::{legend_line, ChartView};
+use crate::ui::chat::{ChatTurn, ChatView};
 use crate::ui::countries::CountriesView;
 use crate::ui::{split_main, Pane};
+
+pub const WINDOW_OPTIONS: &[usize] = &[7, 30, 90, 180];
+const DEFAULT_WINDOW_IDX: usize = 1;
 
 pub struct App {
     pub countries: Vec<Country>,
@@ -31,6 +36,8 @@ pub struct App {
     pub status: String,
     pub should_quit: bool,
     pub stream_tx: mpsc::Sender<StreamEvent>,
+    pub window_idx: usize,
+    pub compare: BTreeSet<String>,
 }
 
 impl App {
@@ -60,6 +67,56 @@ impl App {
             status,
             should_quit: false,
             stream_tx,
+            window_idx: DEFAULT_WINDOW_IDX,
+            compare: BTreeSet::new(),
+        }
+    }
+
+    pub fn window_days(&self) -> usize {
+        WINDOW_OPTIONS[self.window_idx]
+    }
+
+    pub fn cycle_window_smaller(&mut self) {
+        if self.window_idx == 0 {
+            self.window_idx = WINDOW_OPTIONS.len() - 1;
+        } else {
+            self.window_idx -= 1;
+        }
+        self.status = format!("window: {}d", self.window_days());
+    }
+
+    pub fn cycle_window_larger(&mut self) {
+        self.window_idx = (self.window_idx + 1) % WINDOW_OPTIONS.len();
+        self.status = format!("window: {}d", self.window_days());
+    }
+
+    pub fn toggle_compare(&mut self) {
+        let Some(c) = self.selected_country().cloned() else {
+            return;
+        };
+        if self.compare.remove(&c.code) {
+            self.status = format!("compare: removed {} ({} total)", c.code, self.compare.len());
+        } else {
+            self.compare.insert(c.code.clone());
+            self.status = format!("compare: added {} ({} total)", c.code, self.compare.len());
+        }
+    }
+
+    pub fn export_csv(&mut self) {
+        let Some(country) = self.selected_country().cloned() else {
+            self.status = "export: no country selected".into();
+            return;
+        };
+        let days = self.dataset.last_n_days(&country.code, self.window_days());
+        if days.is_empty() {
+            self.status = format!("export: no data for {}", country.code);
+            return;
+        }
+        let last = days.last().map(|d| d.date).unwrap();
+        let path = csv_export_path(&country.code, last);
+        match write_days_csv(&path, &days) {
+            Ok(()) => self.status = format!("export: wrote {}", path.display()),
+            Err(e) => self.status = format!("export failed: {e}"),
         }
     }
 
@@ -106,9 +163,7 @@ impl App {
             self.handle_compose_key(key);
             return;
         }
-        if matches!(key.code, KeyCode::Char('c'))
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-        {
+        if matches!(key.code, KeyCode::Char('c')) && key.modifiers.contains(KeyModifiers::CONTROL) {
             self.should_quit = true;
             return;
         }
@@ -117,6 +172,10 @@ impl App {
             KeyCode::Tab => self.cycle_focus(),
             KeyCode::Up | KeyCode::Char('k') => self.select_prev(),
             KeyCode::Down | KeyCode::Char('j') => self.select_next(),
+            KeyCode::Char('[') => self.cycle_window_smaller(),
+            KeyCode::Char(']') => self.cycle_window_larger(),
+            KeyCode::Char(' ') => self.toggle_compare(),
+            KeyCode::Char('e') => self.export_csv(),
             KeyCode::Char('i') => {
                 if self.claude.is_some() && !self.streaming {
                     self.composing = true;
@@ -240,16 +299,25 @@ impl App {
             };
             cv.render(f, countries_area, &mut self.list_state);
 
+            let window = self.window_days();
             let selected = self.selected_country();
             let (name, days): (&str, Vec<_>) = if let Some(c) = selected {
-                let d = self.dataset.last_n_days(&c.code, 30);
+                let d = self.dataset.last_n_days(&c.code, window);
                 (c.name.as_str(), d)
             } else {
                 ("—", Vec::new())
             };
+            let compare: Vec<(String, Vec<DayMix>)> = self
+                .compare
+                .iter()
+                .map(|code| (code.clone(), self.dataset.last_n_days(code, window)))
+                .filter(|(_, d)| !d.is_empty())
+                .collect();
             let chart = ChartView {
                 country_name: name,
                 days: &days,
+                compare: &compare,
+                window_days: window,
                 focused: self.focus == Pane::Chart,
             };
             chart.render(f, chart_area);
@@ -265,14 +333,13 @@ impl App {
 
             let footer_text = if self.status.is_empty() {
                 format!(
-                    "{}     tab: switch pane · ↑↓: country · i: ask · q: quit",
+                    "{}     tab · ↑↓ country · [/] window · space cmp · e export · i ask · q quit",
                     legend_line()
                 )
             } else {
                 format!("{}     {}", legend_line(), self.status)
             };
-            let footer =
-                Paragraph::new(footer_text).style(Style::default().fg(Color::DarkGray));
+            let footer = Paragraph::new(footer_text).style(Style::default().fg(Color::DarkGray));
             f.render_widget(footer, outer[2]);
         })?;
         Ok(())
@@ -303,6 +370,35 @@ pub async fn run<B: Backend>(
             }
         }
     }
+    Ok(())
+}
+
+fn csv_export_path(country_code: &str, last_date: chrono::NaiveDate) -> PathBuf {
+    let filename = format!("rgrid-{country_code}-{last_date}.csv");
+    let dir = directories::UserDirs::new()
+        .and_then(|u| u.download_dir().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(std::env::temp_dir);
+    dir.join(filename)
+}
+
+fn write_days_csv(path: &std::path::Path, days: &[DayMix]) -> Result<()> {
+    let mut w = csv::Writer::from_path(path)?;
+    w.write_record([
+        "date", "solar", "wind", "hydro", "nuclear", "gas", "coal", "total",
+    ])?;
+    for d in days {
+        w.write_record([
+            d.date.to_string(),
+            format!("{:.3}", d.solar),
+            format!("{:.3}", d.wind),
+            format!("{:.3}", d.hydro),
+            format!("{:.3}", d.nuclear),
+            format!("{:.3}", d.gas),
+            format!("{:.3}", d.coal),
+            format!("{:.3}", d.total()),
+        ])?;
+    }
+    w.flush()?;
     Ok(())
 }
 
@@ -410,6 +506,56 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
         assert!(!app.composing);
         assert!(!app.status.is_empty());
+    }
+
+    #[test]
+    fn window_cycles_through_options() {
+        let mut app = make_app();
+        let start_idx = app.window_idx;
+        let start = app.window_days();
+        assert_eq!(start, WINDOW_OPTIONS[DEFAULT_WINDOW_IDX]);
+        app.cycle_window_larger();
+        assert_ne!(app.window_idx, start_idx);
+        // Cycle exactly len() steps total returns to start.
+        for _ in 0..WINDOW_OPTIONS.len() - 1 {
+            app.cycle_window_larger();
+        }
+        assert_eq!(app.window_idx, start_idx);
+    }
+
+    #[test]
+    fn window_smaller_wraps() {
+        let mut app = make_app();
+        app.window_idx = 0;
+        app.cycle_window_smaller();
+        assert_eq!(app.window_idx, WINDOW_OPTIONS.len() - 1);
+    }
+
+    #[test]
+    fn space_toggles_compare_for_selected() {
+        let mut app = make_app();
+        let code = app.selected_country().unwrap().code.clone();
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(app.compare.contains(&code));
+        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
+        assert!(!app.compare.contains(&code));
+    }
+
+    #[test]
+    fn bracket_keys_change_window() {
+        let mut app = make_app();
+        let original = app.window_idx;
+        app.handle_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        assert_ne!(app.window_idx, original);
+        app.handle_key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        assert_eq!(app.window_idx, original);
+    }
+
+    #[test]
+    fn export_with_no_data_sets_status() {
+        let mut app = make_app();
+        app.handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE));
+        assert!(app.status.contains("export"));
     }
 
     #[test]
